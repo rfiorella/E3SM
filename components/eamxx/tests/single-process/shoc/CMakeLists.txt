@@ -116,3 +116,57 @@ add_test (NAME check_U_V_slices_fail_missing
 set_tests_properties (check_U_V_slices_fail_missing PROPERTIES
           WILL_FAIL TRUE
           FIXTURES_REQUIRED ${FIXTURES_BASE_NAME}_np${TEST_RANK_START}_omp1)
+
+# In builds with water tracers SHOC exports bulk water after turbulent transport
+# and after condensation (shoc_water_stages), which must reproduce the qv and qc
+# SHOC returns (see check_water_stages.py).
+if (EAMXX_ENABLE_WATER_TRACERS)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_water_transfers.yaml
+                 ${CMAKE_CURRENT_BINARY_DIR}/input_water_transfers.yaml)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/output_water_transfers.yaml
+                 ${CMAKE_CURRENT_BINARY_DIR}/output_water_transfers.yaml)
+  CreateUnitTestFromExec(shoc_standalone_water_transfers shoc_standalone
+    EXE_ARGS "--args -ifile=input_water_transfers.yaml"
+    LABELS shoc physics
+    FIXTURES_SETUP shoc_standalone_water_transfers)
+
+  # output_water_transfers.yaml skips t0, so its file is stamped one step later
+  math (EXPR WT_FIRST_OUTPUT_SECONDS "45000 + ${ATM_TIME_STEP}")
+  add_test (NAME shoc_water_stages_bookkeeping_check
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/check_water_stages.py
+      -f shoc_standalone_water_transfers_output.INSTANT.nsteps_x1.np1.2021-10-12-${WT_FIRST_OUTPUT_SECONDS}.nc
+      --header ${SCREAM_SRC_DIR}/physics/shoc/shoc_water_transfers.hpp
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties (shoc_water_stages_bookkeeping_check PROPERTIES
+    LABELS "shoc;physics"
+    FIXTURES_REQUIRED shoc_standalone_water_transfers)
+endif()
+
+# The water tracers are diffused in the same SHOC solve as bulk water, so a
+# tracer with R = 1 must come out of the first SHOC call with exactly the
+# transported state that shoc_water_stages records.
+if (EAMXX_ENABLE_WATER_TRACERS)
+  set (WT_TIME_STEP 300)
+  set (WT_NUM_STEPS 2)
+  CreateADUnitTestExec(shoc_water_tracers_standalone LIBS shoc water_tracers)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_water_transport.yaml
+                 ${CMAKE_CURRENT_BINARY_DIR}/input_water_transport.yaml)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/output_water_transport.yaml
+                 ${CMAKE_CURRENT_BINARY_DIR}/output_water_transport.yaml)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/tracers_water_transport.yaml
+                 ${CMAKE_CURRENT_BINARY_DIR}/tracers_water_transport.yaml COPYONLY)
+  CreateUnitTestFromExec(shoc_water_tracers_transport shoc_water_tracers_standalone
+    EXE_ARGS "--args -ifile=input_water_transport.yaml"
+    LABELS shoc water_tracers physics
+    FIXTURES_SETUP shoc_water_tracers_transport)
+
+  add_test (NAME shoc_water_stages_transport_check
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/check_water_stages.py
+      -f shoc_water_tracers_transport_output.INSTANT.nsteps_x1.np1.${RUN_T0}.nc
+      --header ${SCREAM_SRC_DIR}/physics/shoc/shoc_water_transfers.hpp
+      --tracer wtrc_t
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties (shoc_water_stages_transport_check PROPERTIES
+    LABELS "shoc;water_tracers;physics"
+    FIXTURES_REQUIRED shoc_water_tracers_transport)
+endif()
